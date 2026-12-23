@@ -410,7 +410,7 @@ Beispiel, `dev` und `prod` in zwei Subscriptions (vollständig in [examples/ado-
 
 ```hcl
 module "project" {
-  source = "git::https://github.com/blackforestsentinel/seed-terraform.git//ado-project?ref=v0.21.0"
+  source = "git::https://github.com/blackforestsentinel/seed-terraform.git//ado-project?ref=v0.22.0"
 
   ado_project               = "Kundenprojekte"
   name                      = "kundenportal"

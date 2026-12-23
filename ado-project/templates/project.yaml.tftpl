@@ -19,7 +19,7 @@ createResourceGroups: false
 features:
   # Login mit Entra ID: App-Registrierungen, Token-Prüfung in der API, MSAL im Frontend
   sso: ${features.sso}
-  # MCP-Server unter /api/mcp für Claude, VS Code und andere KI-Werkzeuge, setzt sso voraus
+  # MCP-Server unter /api/mcp für Claude und andere KI-Werkzeuge, setzt sso voraus
   mcp: ${features.mcp}
   # Eigener Storage Account (Table, Blob, Queue) mit Managed-Identity-Zugriff, Einstellungen
   # unter storage: (unten)
@@ -40,7 +40,8 @@ hosting:
   customDomains: []
   # Weitere Origins für die CORS-Freigabe der API, z. B. eine Website, die eine öffentliche Route
   # aus dem Browser aufruft: [https://www.example.org]. Static Web App und eigene Domains sind
-  # immer freigegeben, in dev zusätzlich http://localhost:5173.
+  # immer freigegeben, in dev zusätzlich http://localhost:5173. http:// nur für localhost und
+  # 127.0.0.1, sonst https://.
   corsAllowedOrigins: []
 
 # Rollen der API und was sie dürfen, wirksam mit sso. Terraform legt je Rolle eine App-Rolle in
@@ -55,10 +56,11 @@ auth:
       # User (Personen und Gruppen), Application (Dienste ohne angemeldete Person) oder beide
       memberTypes: [User]
       capabilities: [settings.manage, status.read, jobs.run]
-  # Zuweisung erforderlich (Standard): Nur Personen, Gruppen und Anwendungen, denen ein Admin in
-  # Entra eine Rolle zugewiesen hat, bekommen ein Token; bis dahin kommt niemand herein. Mit false
-  # bekommt jedes Konto des Tenants eines: Functions mit [RequireCapability] oder [RequireAnyRole]
-  # lehnen es ohne Rolle ab, solche mit [AllowWithoutRole] nicht. Ohne Angabe gilt false.
+  # Zuweisung erforderlich (Standard, empfohlen): Nur Personen, Gruppen und Anwendungen, denen ein
+  # Admin in Entra eine Rolle zugewiesen hat, bekommen ein Token; bis dahin kommt niemand herein.
+  # Mit false bekommt jedes Konto des Tenants eines, auch Gäste: Functions mit [RequireCapability]
+  # oder [RequireAnyRole] lehnen es ohne Rolle ab, solche mit [AllowWithoutRole] nicht. Mit sso
+  # Pflicht: Fehlt der Schlüssel, scheitert der Plan.
   assignmentRequired: true
   # Personen-Komponenten im Frontend (seed-web-people): Profilbilder, Personensuche und
   # Teams-Status kommen mit dem Token der angemeldeten Person direkt aus Microsoft Graph.
@@ -69,14 +71,22 @@ auth:
   #   presence: true      # Teams-Status: Presence.Read.All
   #   roleFilter: false   # Auswahl nur mit App-Rolle: Application.Read.All, GroupMember.Read.All (Admin-Consent!)
   #   servicePrincipals: false   # auch Anwendungen und verwaltete Identitäten: Application.Read.All (Admin-Consent!)
+  # roleFilter und servicePrincipals geben dem Frontend tenantweite Leserechte (README, „Sicherheit
+  # im Betrieb“) und schalten an der Enterprise App des Frontends „Zuweisung erforderlich“ ein:
+  # Ein Admin weist dort Personen oder Gruppen zu, sonst kommt niemand mehr ins Frontend.
   # Vorhandene App-Registrierung je Umgebung statt neuer, auch aus einem anderen Tenant.
-  # Was der Admin dort einrichtet: README von seed-terraform, Modul sso.
+  # Was der Admin dort einrichtet: README von seed-terraform, Modul sso. Den Scope der API stellt
+  # er auf Einwilligung nur durch Admins und autorisiert die SPA dafür vor.
   # existingRegistration:
   #   prod:
   #     tenantId: 00000000-0000-0000-0000-000000000000
   #     apiClientId: 00000000-0000-0000-0000-000000000000
   #     spaClientId: 00000000-0000-0000-0000-000000000000
   #     apiScope: api://00000000-0000-0000-0000-000000000000/access_as_user
+  #     # Weitere Clients dort, deren delegierte Tokens die API annimmt; mcpClientId ist mit
+  #     # features.mcp Pflicht.
+  #     mcpClientId: 00000000-0000-0000-0000-000000000000          # MCP-Client-Registrierung
+  #     connectorClientId: 00000000-0000-0000-0000-000000000000    # Client-Registrierung eines Connectors
   # Weitere Redirect-URIs der SPA ohne Bridge-Seite, etwa für eine Browser-Erweiterung (README,
   # „Browser-Erweiterungen“); meist je Umgebung:
   # extraRedirectUris: [https://<erweiterungs-id>.chromiumapp.org/]
@@ -86,8 +96,8 @@ auth:
 
 # Nur mit features.mcp, alles optional:
 # mcp:
-#   # Eigene, im Tenant verifizierte Domain der Function. Claude und Claude Code brauchen sie,
-#   # VS Code nicht. DNS, Bindung und Zertifikat: README, Abschnitt mcp.
+#   # Eigene, im Tenant verifizierte Domain der Function; Claude und Claude Code brauchen sie.
+#   # DNS, Bindung und Zertifikat: README, Abschnitt mcp.
 #   customDomain: mcp.example.org
 #   # Ersetzt die Redirect-URIs der MCP-Client-Registrierung (Standard: Claude, Claude Code).
 #   redirectUris: [https://claude.ai/api/mcp/auth_callback, http://localhost/callback, http://127.0.0.1/callback]
@@ -102,7 +112,9 @@ auth:
 #   # Anzeigename, höchstens 30 Zeichen aus Buchstaben, Ziffern, Leerzeichen, - und _
 #   # (Standard: <project> <umgebung>)
 #   displayName: My App
-#   # Wer den Connector sieht: everyone (alle in der Power-Platform-Umgebung, Standard) oder none
+#   # Wer den Connector sieht: everyone (alle in der Power-Platform-Umgebung, Standard) oder none.
+#   # Ein Flow ruft die API mit der Identität des Verbindungsbesitzers auf, auch wenn andere ihn
+#   # auslösen (README, „Sicherheit im Betrieb“).
 #   shareWith: everyone
 
 monitoring:
@@ -133,11 +145,13 @@ keyVault:
   secretOfficers: []
 
 # Nur mit features.storage: Terraform legt Tabellen, Queues und Container an. Das Beispiel in
-# api/Api/Jobs nutzt die Tabelle jobs und die Queue jobs.
+# api/Api/Jobs nutzt die Tabelle jobs und die Queue jobs; Bfs.Seed.Storage dazu sentinelfailedjobs
+# (endgültig fehlgeschlagene Jobs) und sentinel-overflow (Werte über der Grenze einer Tabellenzeile).
+# StorageManifestTests prüft, dass hier steht, was die Stores und Jobs brauchen.
 storage:
-  tables: [jobs]
+  tables: [jobs, sentinelfailedjobs]
   queues: [jobs]
-  containers: []
+  containers: [sentinel-overflow]
   # Löschsperre auf dem Storage Account (Standard). Löschen von Tabellen, Queues, Containern oder
   # des Accounts geht dann nur über einen von Hand gestarteten Lauf mit „Datenlöschung bestätigen“.
   deletionLock: true

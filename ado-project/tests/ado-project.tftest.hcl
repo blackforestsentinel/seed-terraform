@@ -365,13 +365,17 @@ run "project_yaml_wie_im_template" {
       yamldecode(azuredevops_git_repository_file.project_yaml.content).auth.roles.Admin.capabilities == ["settings.manage", "status.read", "jobs.run"],
       yamldecode(azuredevops_git_repository_file.project_yaml.content).monitoring.recipients == [],
       yamldecode(azuredevops_git_repository_file.project_yaml.content).storage.deletionLock == true,
+      # Was Bfs.Seed.Storage für das Beispiel braucht; sonst scheitert StorageManifestTests im ersten Build.
+      yamldecode(azuredevops_git_repository_file.project_yaml.content).storage.tables == ["jobs", "sentinelfailedjobs"],
+      yamldecode(azuredevops_git_repository_file.project_yaml.content).storage.queues == ["jobs"],
+      yamldecode(azuredevops_git_repository_file.project_yaml.content).storage.containers == ["sentinel-overflow"],
     ])
     error_message = "project.yaml hat die Schlüssel und Standardwerte des Templates, mit Features und Frontend aus den Variablen; Admin hat jobs.run für das Beispiel CreateJob und GetJob."
   }
 
   assert {
     condition = alltrue([
-      for text in ["#   servicePrincipals: false", "# build:", "#   prereleasePackages:", "#   ignoreAdvisories:", "#     hosting:", "solche mit [AllowWithoutRole] nicht. Ohne Angabe gilt false."] :
+      for text in ["#   servicePrincipals: false", "# build:", "#   prereleasePackages:", "#   ignoreAdvisories:", "#     hosting:", "solche mit [AllowWithoutRole] nicht. Mit sso"] :
       strcontains(azuredevops_git_repository_file.project_yaml.content, text)
     ])
     error_message = "Die Kommentare und auskommentierten Abschnitte des Templates sind dabei, etwa build, auth.directory.servicePrincipals und der Hinweis zu assignmentRequired."
