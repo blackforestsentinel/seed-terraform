@@ -57,12 +57,75 @@ resource "azurerm_monitor_action_group" "this" {
   }
 }
 
-# --- Exceptions -----------------------------------------------------------------
+# --- Einmal am Tag (Standard) ----------------------------------------------------
+
+# Eine Regel für Exceptions und Tageslimit, denn Azure berechnet Abfrage-Alarme je Regel: Seltener als
+# alle 15 Minuten auszuwerten macht eine Regel nicht billiger, eine Regel weniger schon.
+#
+# Zustandslos, weil Azure bei mehr als 12 Stunden Abstand keine Entwarnung kennt. Die Uhrzeit lässt
+# sich nicht angeben. 26 Stunden Rückblick, damit spät eingetroffene Einträge nicht zwischen zwei
+# Auswertungen durchfallen; was in der Überlappung liegt, kann zweimal gemeldet werden.
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "daily" {
+  count = var.frequent_alerts ? 0 : 1
+
+  name                = "alert-${local.base}-daily"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  tags                = local.tags
+
+  display_name = "${local.base}: Auffälligkeiten am letzten Tag"
+  description  = <<-TEXT
+    Was los war, steht unter „Anlass“ (Dimension).
+    Exceptions: In mindestens einer Stunde gab es ${var.exception_threshold} oder mehr. Details unter Application Insights, Failures bzw. Tabelle exceptions.
+    Tageslimit: Der Log Analytics Workspace hat sein Tageslimit für Logs erreicht; bis zur täglichen Rücksetzung fehlen Logs. Ursache suchen (Usage and estimated costs) oder das Limit anheben.
+  TEXT
+  severity     = 2
+
+  scopes                    = [var.log_analytics_workspace_id]
+  evaluation_frequency      = "P1D"
+  window_duration           = "P1D"
+  query_time_range_override = "P2D"
+  auto_mitigation_enabled   = false
+
+  criteria {
+    # isnotempty(SDKVersion): siehe Regel exceptions.
+    query                   = <<-QUERY
+      let Ausnahmen = AppExceptions
+        | where TimeGenerated > ago(26h) and isnotempty(SDKVersion)
+        | summarize Anzahl = count() by bin(TimeGenerated, 1h)
+        | where Anzahl >= ${var.exception_threshold}
+        | project Anlass = "Exceptions", Anzahl;
+      let Limit = _LogOperation
+        | where TimeGenerated > ago(26h) and Category =~ "Ingestion" and Detail has "OverQuota"
+        | project Anlass = "Tageslimit", Anzahl = 1;
+      union Ausnahmen, Limit
+      | summarize Anzahl = sum(Anzahl) by Anlass
+    QUERY
+    time_aggregation_method = "Total"
+    metric_measure_column   = "Anzahl"
+    operator                = "GreaterThan"
+    threshold               = 0
+
+    dimension {
+      name     = "Anlass"
+      operator = "Include"
+      values   = ["*"]
+    }
+  }
+
+  action {
+    action_groups = [azurerm_monitor_action_group.this.id]
+  }
+}
+
+# --- Exceptions, alle 15 Minuten (frequent_alerts) --------------------------------
 
 # Alle Abfragen enden in einem einzigen Zählwert. Die Meldung verlässt Azure per Mail;
 # Nachrichten und Details der Exceptions können Mandantendaten enthalten und bleiben
 # deshalb in Application Insights.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "exceptions" {
+  count = var.frequent_alerts ? 1 : 0
+
   name                = "alert-${local.base}-exceptions"
   resource_group_name = var.resource_group_name
   location            = var.location
@@ -165,18 +228,21 @@ resource "azurerm_monitor_metric_alert" "health" {
   }
 }
 
-# --- Tageslimit ------------------------------------------------------------------
+# --- Tageslimit, alle 15 Minuten (frequent_alerts) --------------------------------
 
-# Ist das Tageslimit erreicht (core: log_daily_quota_gb), kommt bis 0 Uhr UTC keine Telemetrie
-# mehr an, und alle Alarme hier bleiben still. Diese Meldung schreibt Azure trotzdem.
+# Ist das Tageslimit erreicht (core: log_daily_quota_gb), kommt bis zur Rücksetzung keine
+# Telemetrie mehr an (die Stunde legt Azure je Workspace fest), und die Alarme auf Logs bleiben
+# still. Diese Meldung schreibt Azure trotzdem.
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "daily_cap" {
+  count = var.frequent_alerts ? 1 : 0
+
   name                = "alert-${local.base}-daily-cap"
   resource_group_name = var.resource_group_name
   location            = var.location
   tags                = local.tags
 
   display_name = "${local.base}: Tageslimit für Logs erreicht"
-  description  = "Der Log Analytics Workspace hat sein Tageslimit erreicht und nimmt bis 0 Uhr UTC keine Telemetrie mehr an. Bis dahin melden auch die übrigen Alarme nichts. Ursache suchen (Usage and estimated costs) oder das Limit anheben."
+  description  = "Der Log Analytics Workspace hat sein Tageslimit erreicht und nimmt bis zur täglichen Rücksetzung keine Telemetrie mehr an; deren Stunde legt Azure je Workspace fest. Bis dahin melden auch die übrigen Alarme nichts. Ursache suchen (Usage and estimated costs) oder das Limit anheben."
   severity     = 2
 
   scopes                  = [var.log_analytics_workspace_id]

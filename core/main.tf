@@ -83,7 +83,7 @@ resource "azurerm_log_analytics_workspace" "this" {
   sku                 = "PerGB2018"
   retention_in_days   = var.log_retention_days
   # Schutz vor Ausreißern wie einer Log-Schleife. Ist das Limit erreicht, nimmt der Workspace
-  # bis zum nächsten Tag (UTC) nichts mehr an; das Modul monitoring meldet das.
+  # bis zur täglichen Rücksetzung nichts mehr an; das Modul monitoring meldet das.
   daily_quota_gb = var.log_daily_quota_gb
   # Nur mit Entra-Token: Die Workspace-Schlüssel (Shared Keys) stehen weiter im State, gelten aber
   # nicht mehr. Kein Seed-Modul braucht sie; Application Insights, das Audit-Log des Key Vaults

@@ -116,9 +116,9 @@ variable "log_retention_days" {
 }
 
 variable "log_daily_quota_gb" {
-  description = "Tageslimit des Log Analytics Workspace in GB (mindestens 0.023, -1 für kein Limit). Danach nimmt er bis 0 Uhr UTC keine Daten mehr an."
+  description = "Tageslimit des Log Analytics Workspace in GB (mindestens 0.023, -1 für kein Limit). Danach nimmt er bis zur Rücksetzung keine Daten mehr an; deren Stunde legt Azure je Workspace fest. Die ersten 5 GB im Monat sind je Abrechnungskonto frei, nicht je Workspace."
   type        = number
-  default     = 1
+  default     = 0.1
   nullable    = false
 
   validation {

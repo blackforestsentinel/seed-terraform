@@ -19,7 +19,7 @@ module "monitoring" {
   alert_emails               = local.alert_emails
   health_check_url           = "${module.core.function_app_url}/api/health"
   exception_threshold        = 5
-  budget_amount              = 20
+  budget_amount              = 5
   # Alarm vor dem Ablauf von Secrets, nur mit Key Vault
   key_vault_ids = { for m in module.keyvault : "keyvault" => m.key_vault_id }
 }
@@ -32,15 +32,23 @@ Im Template steuert der Abschnitt `monitoring:` in `project.yaml` die Eingaben.
 | Ressource | Inhalt |
 | --- | --- |
 | Aktionsgruppe `ag-<projekt>-<umgebung>` | Eine E-Mail je Empfänger im gemeinsamen Alarmschema; mit `owner` auch an den Besitzer, außer er steht schon in `alert_emails`. Alle Alarme und das Budget melden über diese Gruppe. Azure schickt jeder neuen Adresse einmal eine Mail, dass sie hinzugefügt wurde. |
-| Alarm `alert-…-exceptions` | Abfrage auf Application Insights alle 15 Minuten über die letzte Stunde; meldet, sobald es `exception_threshold` (Default 5) Exceptions gab. Jede Exception zählt einmal, ob unbehandelt oder per `LogError` geloggt. Schweregrad 2. |
+| Alarm `alert-…-daily` | Standard: eine Abfrage am Tag über Exceptions und Tageslimit. Meldet, wenn es in einer Stunde mindestens `exception_threshold` (Default 5) Exceptions gab oder der Log Analytics Workspace sein Tageslimit erreicht hat; was davon, steht unter „Anlass“. Schweregrad 2. Entfällt mit `frequent_alerts = true`. |
+| Alarm `alert-…-exceptions` | Nur mit `frequent_alerts = true`: Abfrage auf Application Insights alle 15 Minuten über die letzte Stunde; meldet, sobald es `exception_threshold` (Default 5) Exceptions gab. Jede Exception zählt einmal, ob unbehandelt oder per `LogError` geloggt. Schweregrad 2. |
 | Logic App `logic-…-health` und Alarm `alert-…-health-check` | Die Logic App ruft `health_check_url` alle `health_check_interval_hours` Stunden (Default 4) ohne Token auf. Bei Zeitüberschreitung, 408, 429 und 5xx wiederholt sie den Aufruf viermal; antwortet der Endpunkt auch dann nicht mit 2xx, scheitert der Lauf. Der Alarm prüft alle 15 Minuten, ob ein Lauf gescheitert ist. Schweregrad 1. Entfällt mit `health_check_url = null`. |
-| Alarm `alert-…-daily-cap` | Meldet, wenn der Log Analytics Workspace sein Tageslimit (`core`: `log_daily_quota_gb`) erreicht hat. Bis 0 Uhr UTC kommt dann keine Telemetrie mehr an, und die übrigen Alarme bleiben still. Schweregrad 2. |
+| Alarm `alert-…-daily-cap` | Nur mit `frequent_alerts = true`: meldet alle 15 Minuten, wenn der Log Analytics Workspace sein Tageslimit (`core`: `log_daily_quota_gb`) erreicht hat. Bis zur täglichen Rücksetzung (die Stunde legt Azure je Workspace fest) kommt dann keine Telemetrie mehr an, und die übrigen Alarme bleiben still. Schweregrad 2. |
 | System-Topic `egst-<projekt>-<umgebung>-<schlüssel>` und zwei Abonnements | Je Eintrag in `key_vault_ids`: Event Grid meldet Ereignisse des Key Vaults als Alarm in Azure Monitor an die Aktionsgruppe. `secret-near-expiry` 30 Tage vor dem Ablauf eines Secrets (Schweregrad 2), `secret-expired` beim Ablauf (Schweregrad 1). Secrets ohne Ablaufdatum lösen nichts aus. Details unter [Ablauf von Secrets](#ablauf-von-secrets). |
-| Budget `budget-<projekt>-<umgebung>` | Monatsbudget der ganzen Resource Group in der Abrechnungswährung. Warnung bei 80 % der tatsächlichen Kosten und wenn die Prognose 100 % übersteigt. Entfällt mit `budget_amount = 0`. |
+| Budget `budget-<projekt>-<umgebung>` | Monatsbudget der ganzen Resource Group in der Abrechnungswährung. Warnung bei 80 % der tatsächlichen Kosten und wenn die Prognose 100 % übersteigt. Ohne Angabe 5, entfällt nur mit `budget_amount = 0`. |
 
-Alle Alarme außer denen zum Ablauf von Secrets lösen sich selbst auf, sobald die Bedingung nicht mehr zutrifft; je Vorfall kommt also eine Mail und eine Entwarnung. Beim Health-Check kommt die Entwarnung erst, wenn der letzte gescheiterte Lauf aus dem Fenster des Alarms fällt, mit dem Default 6 Stunden nach diesem Lauf.
+Alle Alarme außer dem täglichen und denen zum Ablauf von Secrets lösen sich selbst auf, sobald die Bedingung nicht mehr zutrifft; je Vorfall kommt also eine Mail und eine Entwarnung. Beim Health-Check kommt die Entwarnung erst, wenn der letzte gescheiterte Lauf aus dem Fenster des Alarms fällt, mit dem Default 6 Stunden nach diesem Lauf. Der tägliche Alarm kennt keine Entwarnung, das bietet Azure nur bis 12 Stunden Abstand.
 
 ## Entscheidungen
+
+**Einmal am Tag, häufiger nur auf Wunsch.** Bei den meisten Apps handelt nachts niemand auf eine Mail hin; dafür genügt eine Auswertung am Tag. Kritische Apps setzen `frequent_alerts = true`, im Template `monitoring.critical`. Gespart wird nicht am Takt, sondern an der Zahl der Regeln: Azure berechnet jede Abfrage-Regel einzeln und hat keine günstigere Stufe als 15 Minuten. Deshalb prüft im Standard eine Regel beides. Grenzen:
+
+- Eine Häufung von Exceptions fällt bis zu einen Tag später auf. Ob die App überhaupt antwortet, prüft der Health-Check weiter alle `health_check_interval_hours` Stunden.
+- Die Uhrzeit der Auswertung lässt sich nicht wählen.
+- Gezählt wird je voller Stunde. Verteilt sich eine Häufung auf zwei Stunden, kann sie unter der Schwelle bleiben.
+- Der Rückblick umfasst 26 Stunden, damit späte Logs nicht durchfallen. Ein Vorfall kann deshalb an zwei Tagen gemeldet werden.
 
 **Nur Zählwerte in den Meldungen.** Die Abfragen enden in einem einzigen `summarize count()`. Eine Alarm-Mail verlässt Azure; Nachrichten und Details von Exceptions können Mandantendaten enthalten und bleiben deshalb in Application Insights, hinter dessen Zugriffsschutz. Wer eigene Alarme ergänzt, hält es genauso.
 
@@ -97,12 +105,13 @@ azurerm kennt das Ziel bis Version 5 nicht. Das Abonnement entsteht deshalb per 
 
 ## Kosten
 
-Preise für Westeuropa, Stand Oktober 2026, ohne Gewähr:
+Preise für Westeuropa, Stand Dezember 2026, ohne Gewähr:
 
 | Posten | Kosten |
 | --- | --- |
 | Logic App (Health-Check) | zwei Ausführungen je Lauf (Zeitplan und Aufruf), mit dem Default unter einem Cent im Monat |
-| Abfrage-Alarme (Exceptions, Tageslimit) | je rund 0,44 Euro im Monat |
+| Abfrage-Alarm (täglich) | rund 0,46 Euro im Monat, dazu wenige Cent, wenn beide Anlässe zugleich zutreffen |
+| Abfrage-Alarme mit `frequent_alerts` (Exceptions, Tageslimit) | je rund 0,46 Euro im Monat |
 | Metrik-Alarm (Health) | rund 0,09 Euro im Monat |
 | System-Topic und Ereignisse (Ablauf von Secrets) | Event Grid berechnet Operationen, die ersten 100.000 im Monat sind frei; ein Vault kommt auf wenige im Jahr, also ohne Kosten |
 | Alarme aus Event Grid | keine Alarmregel; Microsoft nennt dafür keinen eigenen Preis |
@@ -129,9 +138,10 @@ Budgets gibt es nur für Subscriptions mit Cost Management (Pay-as-you-go, EA, M
 | `alert_emails` | Empfänger; ohne sie und ohne `owner` das Modul weglassen | `[]` |
 | `owner` | Besitzer: zusätzlicher Empfänger `owner` und Tag `owner` an allen Ressourcen ([README des Repos](../README.md#besitzer-owner)); `null` oder leer: ohne | `null` |
 | `exception_threshold` | Exceptions je Stunde, ab denen der Alarm kommt | `5` |
+| `frequent_alerts` | Exceptions und Tageslimit alle 15 Minuten prüfen statt einmal am Tag, für kritische Apps | `false` |
 | `health_check_url` | URL für den Health-Check; `null` ohne Health-Check | `null` |
 | `health_check_interval_hours` | Stunden zwischen den Läufen, 1 bis 12 | `4` |
-| `budget_amount` | Monatsbudget; `0` ohne Budget | `0` |
+| `budget_amount` | Monatsbudget; `0` ausdrücklich ohne Budget | `5` |
 | `key_vault_ids` | Key Vaults für den Alarm zum Ablauf von Secrets. Schlüssel frei wählbar (Kleinbuchstaben, Ziffern, Bindestriche; Teil der Namen), Wert die ID des Vaults (`key_vault_id` aus `keyvault`). Feste Schlüssel, damit der Plan sie kennt, auch wenn der Vault erst im selben Apply entsteht | `{}` |
 | `tags` | zusätzliche Tags | `{}` |
 
