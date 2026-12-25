@@ -70,6 +70,13 @@ variable "exception_threshold" {
   }
 }
 
+variable "frequent_alerts" {
+  description = "Exceptions und Tageslimit alle 15 Minuten prüfen statt einmal am Tag. Nur für kritische Apps, bei denen jemand auf eine Mail hin sofort handelt: Es sind dann zwei Alarmregeln statt einer. Den Health-Check betrifft es nicht."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "health_check_url" {
   description = "URL, die der Health-Check ohne Token abruft und die mit 2xx antworten muss, z. B. \"$${module.core.function_app_url}/api/health\". null: kein Health-Check, kein Health-Alarm."
   type        = string
@@ -89,9 +96,9 @@ variable "health_check_interval_hours" {
 }
 
 variable "budget_amount" {
-  description = "Monatsbudget der Resource Group in der Abrechnungswährung. Warnung bei 80 % der tatsächlichen Kosten und wenn die Prognose den Betrag überschreitet. 0: kein Budget."
+  description = "Monatsbudget der Resource Group in der Abrechnungswährung. Warnung bei 80 % der tatsächlichen Kosten und wenn die Prognose den Betrag überschreitet. Das Budget warnt nur, es schaltet nichts ab. 0: ausdrücklich kein Budget."
   type        = number
-  default     = 0
+  default     = 5
   nullable    = false
 
   validation {

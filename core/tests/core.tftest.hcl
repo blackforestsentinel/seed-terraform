@@ -256,3 +256,25 @@ run "resource_group_vorhanden_andere_region" {
 
   expect_failures = [check.resource_group_location]
 }
+
+run "tageslimit_fuer_logs" {
+  command = plan
+
+  assert {
+    condition     = azurerm_log_analytics_workspace.this.daily_quota_gb == 0.1
+    error_message = "Ohne Angabe soll das Tageslimit 0,1 GB betragen."
+  }
+}
+
+run "tageslimit_aus_project_yaml" {
+  command = plan
+
+  variables {
+    log_daily_quota_gb = 0.5
+  }
+
+  assert {
+    condition     = azurerm_log_analytics_workspace.this.daily_quota_gb == 0.5
+    error_message = "Eine Angabe soll den Default ersetzen."
+  }
+}

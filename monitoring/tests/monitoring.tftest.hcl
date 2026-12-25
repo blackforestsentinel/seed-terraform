@@ -150,8 +150,7 @@ run "owner_als_empfaenger_und_tag" {
     condition = alltrue([
       for tags in [
         azurerm_monitor_action_group.this.tags,
-        azurerm_monitor_scheduled_query_rules_alert_v2.exceptions.tags,
-        azurerm_monitor_scheduled_query_rules_alert_v2.daily_cap.tags,
+        azurerm_monitor_scheduled_query_rules_alert_v2.daily[0].tags,
         azurerm_logic_app_workflow.health[0].tags,
         azurerm_monitor_metric_alert.health[0].tags,
       ] : tags["owner"] == "team@example.org"
@@ -313,4 +312,100 @@ run "key_vault_ids_keine_vault_id" {
   }
 
   expect_failures = [var.key_vault_ids]
+}
+
+run "budget_ohne_angabe" {
+  command = plan
+
+  assert {
+    condition     = azurerm_consumption_budget_resource_group.this[0].amount == 5
+    error_message = "Ohne Angabe soll es ein Budget von 5 geben."
+  }
+}
+
+# Das Template übergibt null, wenn project.yaml für die Umgebung keinen Betrag nennt.
+run "budget_null_wie_ohne_angabe" {
+  command = plan
+
+  variables {
+    budget_amount = null
+  }
+
+  assert {
+    condition     = azurerm_consumption_budget_resource_group.this[0].amount == 5
+    error_message = "null soll wie keine Angabe gelten."
+  }
+}
+
+run "budget_null_betrag_schaltet_ab" {
+  command = plan
+
+  variables {
+    budget_amount = 0
+  }
+
+  assert {
+    condition     = length(azurerm_consumption_budget_resource_group.this) == 0
+    error_message = "budget_amount = 0 soll kein Budget anlegen."
+  }
+}
+
+run "alarme_einmal_am_tag" {
+  command = plan
+
+  assert {
+    condition = (
+      azurerm_monitor_scheduled_query_rules_alert_v2.daily[0].evaluation_frequency == "P1D" &&
+      !azurerm_monitor_scheduled_query_rules_alert_v2.daily[0].auto_mitigation_enabled
+    )
+    error_message = "Der Standard soll einmal am Tag auswerten, ohne Entwarnung (über 12 Stunden kennt Azure keine)."
+  }
+
+  assert {
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.exceptions) == 0 && length(azurerm_monitor_scheduled_query_rules_alert_v2.daily_cap) == 0
+    error_message = "Im Standard soll es nur eine Abfrage-Regel geben."
+  }
+}
+
+run "exception_schwelle_im_taeglichen_alarm" {
+  command = plan
+
+  variables {
+    exception_threshold = 7
+  }
+
+  assert {
+    condition     = strcontains(azurerm_monitor_scheduled_query_rules_alert_v2.daily[0].criteria[0].query, "Anzahl >= 7")
+    error_message = "exception_threshold soll auch im täglichen Alarm gelten."
+  }
+}
+
+run "kritische_app_alle_15_minuten" {
+  command = plan
+
+  variables {
+    frequent_alerts = true
+  }
+
+  assert {
+    condition = (
+      azurerm_monitor_scheduled_query_rules_alert_v2.exceptions[0].evaluation_frequency == "PT15M" &&
+      azurerm_monitor_scheduled_query_rules_alert_v2.daily_cap[0].evaluation_frequency == "PT15M" &&
+      length(azurerm_monitor_scheduled_query_rules_alert_v2.daily) == 0
+    )
+    error_message = "Mit frequent_alerts sollen Exceptions und Tageslimit alle 15 Minuten geprüft werden, ohne die tägliche Regel."
+  }
+}
+
+run "frequent_alerts_null_wie_ohne_angabe" {
+  command = plan
+
+  variables {
+    frequent_alerts = null
+  }
+
+  assert {
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.daily) == 1
+    error_message = "null soll wie keine Angabe gelten."
+  }
 }

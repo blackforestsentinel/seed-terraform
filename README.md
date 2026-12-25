@@ -73,7 +73,7 @@ provider "azurerm" {
 provider "azapi" {}
 ```
 
-Wichtige Eingaben: `name`, `environment`, `location` (Default `westeurope`), `static_web_app_sku` (`Free`, `Standard` oder `None`; Azure erlaubt höchstens 10 Free-SWAs je Subscription), `custom_domains` (eigene Domains der Static Web App), `app_settings` (zusätzliche App-Settings, z. B. aus dem sso-Modul), `cors_allowed_origins`, `log_daily_quota_gb` (Tageslimit für Logs, Default 1 GB), `maximum_instance_count` (Obergrenze der Instanzen, 1 bis 1000, Default 40; `null` gilt als Default), `owner` (Tag `owner`, siehe [Besitzer](#besitzer-owner)), `tags`, `create_resource_group` (Standard `true`, siehe oben).
+Wichtige Eingaben: `name`, `environment`, `location` (Default `westeurope`), `static_web_app_sku` (`Free`, `Standard` oder `None`; Azure erlaubt höchstens 10 Free-SWAs je Subscription), `custom_domains` (eigene Domains der Static Web App), `app_settings` (zusätzliche App-Settings, z. B. aus dem sso-Modul), `cors_allowed_origins`, `log_daily_quota_gb` (Tageslimit für Logs, Default 0,1 GB), `maximum_instance_count` (Obergrenze der Instanzen, 1 bis 1000, Default 40; `null` gilt als Default), `owner` (Tag `owner`, siehe [Besitzer](#besitzer-owner)), `tags`, `create_resource_group` (Standard `true`, siehe oben).
 
 Wichtige Ausgaben: `function_app_name`, `function_app_url`, `static_web_app_name`, `static_web_app_url`, `custom_domain_dns_records`, `function_identity_principal_id`; für das Modul monitoring `resource_group_id`, `application_insights_id` und `log_analytics_workspace_id`.
 
@@ -87,7 +87,7 @@ CORS: Die Function lässt die Standard-URL der Static Web App, alle eigenen Doma
 
 Application Insights nimmt nur Telemetrie mit Entra-Token an (`local_authentication_enabled = false`). Wer den Connection String kennt, kann damit keine Telemetrie einschleusen. Die Function sendet per User-Assigned Managed Identity: Das Modul gibt ihr die Rolle `Monitoring Metrics Publisher` auf Application Insights und setzt `APPLICATIONINSIGHTS_AUTHENTICATION_STRING` (`Authorization=AAD;ClientId=<client-id>`). Diese Einstellung lesen der Functions-Host und im Worker `ConfigureFunctionsApplicationInsights()` aus `Microsoft.Azure.Functions.Worker.ApplicationInsights`, das `AddSeedCore()` aus `Bfs.Seed.Functions.Core` aufruft. Am Code ändert sich dafür nichts.
 
-Der Log Analytics Workspace hat ein Tageslimit (`log_daily_quota_gb`, Default 1 GB, `-1` ohne Limit). Ist es erreicht, nimmt er bis 0 Uhr UTC nichts mehr an; das Modul monitoring meldet das.
+Der Log Analytics Workspace hat ein Tageslimit (`log_daily_quota_gb`, Default 0,1 GB, `-1` ohne Limit). Ist es erreicht, nimmt er bis zur täglichen Rücksetzung nichts mehr an (die Stunde legt Azure je Workspace fest); das Modul monitoring meldet das.
 
 Die ausführende Identität vergibt dafür eine weitere Rolle: Die Bedingung an `Role Based Access Control Administrator` muss `Monitoring Metrics Publisher` (`3913510d-42f4-4e42-8a64-420c390055eb`) erlauben.
 
@@ -533,6 +533,8 @@ module "monitoring" {
 Mit `key_vault_ids` meldet das Modul, wenn ein Secret mit Ablaufdatum in 30 Tagen abläuft und wenn es abgelaufen ist (Event Grid mit dem Ziel „Azure Monitor alert“, ohne eigenen Code). Dafür muss der Ressourcenanbieter `Microsoft.EventGrid` registriert sein; Details in [monitoring/README.md](monitoring/README.md#ablauf-von-secrets).
 
 Bis v0.12.0 rief ein Webtest den Health-Endpunkt alle 15 Minuten aus zwei Standorten auf. Seit v0.13.0 übernimmt das eine Logic App, standardmäßig alle 4 Stunden (`health_check_interval_hours`); `health_check_frequency` und `health_check_locations` entfallen. Beim Umstieg entfernt der Apply den Webtest und ersetzt den Alarm `alert-…-health` durch `alert-…-health-check`.
+
+Seit v0.23.0 prüft eine Regel (`alert-…-daily`) Exceptions und Tageslimit einmal am Tag. Beim Umstieg ersetzt der Apply damit `alert-…-exceptions` und `alert-…-daily-cap`; mit `frequent_alerts = true` bleiben beide und prüfen wie bisher alle 15 Minuten. Ohne `budget_amount` entsteht außerdem ein Budget von 5, und `log_daily_quota_gb` steht im Default auf 0,1 statt 1 GB.
 
 ### storage
 
